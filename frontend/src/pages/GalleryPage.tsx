@@ -68,6 +68,7 @@ export function GalleryPage() {
   const [directories, setDirectories] = useState<string[]>([]);
   const [dirTree, setDirTree] = useState<DirectoryNode | null>(null);
   const [totalCount, setTotalCount] = useState(0);
+  const [directFileCount, setDirectFileCount] = useState(0);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -134,9 +135,20 @@ export function GalleryPage() {
         recursive,
       });
 
-      setFiles(res.files || []);
+      const nextFiles = res.files || [];
+      const nextTotal = res.totalCount ?? nextFiles.length;
+      const nextDirect = res.directFileCount ?? nextTotal;
+      setFiles(nextFiles);
       setDirectories(res.directories || []);
-      setTotalCount(res.totalCount || 0);
+      setTotalCount(nextTotal);
+      setDirectFileCount(nextDirect);
+
+      // Clamp page if out of range (e.g. after deletions or switching recursive off)
+      const effective = recursive ? nextTotal : nextDirect;
+      const maxPage = Math.max(0, Math.ceil(effective / PAGE_SIZE) - 1);
+      if (page > maxPage) {
+        setPage(maxPage);
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : '加载列表失败', 'error');
     } finally {
@@ -251,7 +263,13 @@ export function GalleryPage() {
   };
 
   const breadcrumbs = dir ? dir.split('/').filter(Boolean) : [];
-  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const effectiveCount = recursive ? totalCount : directFileCount;
+  const totalPages = Math.max(1, Math.ceil(effectiveCount / PAGE_SIZE));
+
+  const goPage = (nextPage: number) => {
+    setPage(nextPage);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-[1360px]">
@@ -394,8 +412,20 @@ export function GalleryPage() {
               );
             })}
             <span className="ml-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[11.5px] font-medium tabular-nums text-zinc-500 dark:bg-zinc-800/80 dark:text-zinc-400">
-              {totalCount}
+              {effectiveCount}
             </span>
+            {!recursive && totalCount > directFileCount && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRecursive(true);
+                  setPage(0);
+                }}
+                className="ml-1 inline-flex items-center rounded-full border border-zinc-950/[0.08] bg-white px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-zinc-500 transition-colors hover:border-zinc-950/20 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                {lang === 'zh-CN' ? `含子目录共 ${totalCount}` : `${totalCount} incl. subfolders`}
+              </button>
+            )}
           </div>
 
           {/* Search & Controls */}
@@ -556,14 +586,33 @@ export function GalleryPage() {
               <ImageIcon className="h-5 w-5" />
             </div>
             <p className="text-[14.5px] font-medium text-zinc-800 dark:text-zinc-200">{t('noFiles')}</p>
-            <p className="mt-1 text-[13px] text-zinc-400">{t('noFilesHint')}</p>
-            <button
-              onClick={() => navigate('/')}
-              className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-full bg-zinc-950 px-4 text-[13px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>{t('goUpload')}</span>
-            </button>
+            <p className="mt-1 text-[13px] text-zinc-400">
+              {!recursive && totalCount > 0
+                ? lang === 'zh-CN'
+                  ? `子目录中共有 ${totalCount} 个文件，可开启「含子目录」一次浏览`
+                  : `${totalCount} files exist inside subfolders`
+                : t('noFilesHint')}
+            </p>
+            {!recursive && totalCount > 0 ? (
+              <button
+                onClick={() => {
+                  setRecursive(true);
+                  setPage(0);
+                }}
+                className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-full bg-zinc-950 px-4 text-[13px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{lang === 'zh-CN' ? `查看全部 ${totalCount} 个文件` : `View all ${totalCount} files`}</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => navigate('/')}
+                className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-full bg-zinc-950 px-4 text-[13px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t('goUpload')}</span>
+              </button>
+            )}
           </div>
         ) : viewMode === 'grid' ? (
           /* Grid View */
@@ -767,7 +816,7 @@ export function GalleryPage() {
           <div className="mt-8 flex items-center justify-center gap-3">
             <button
               disabled={page === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              onClick={() => goPage(Math.max(0, page - 1))}
               className="h-8 rounded-full border border-zinc-950/10 bg-white px-3.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
             >
               {lang === 'zh-CN' ? '上一页' : 'Prev'}
@@ -777,7 +826,7 @@ export function GalleryPage() {
             </span>
             <button
               disabled={page + 1 >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              onClick={() => goPage(page + 1)}
               className="h-8 rounded-full border border-zinc-950/10 bg-white px-3.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
             >
               {lang === 'zh-CN' ? '下一页' : 'Next'}
@@ -861,6 +910,7 @@ export function GalleryPage() {
         onDeleted={(deletedId) => {
           setFiles((prev) => prev.filter((f) => f.name !== deletedId));
           setTotalCount((c) => Math.max(0, c - 1));
+          setDirectFileCount((c) => Math.max(0, c - 1));
           setSelectedIds((prev) => {
             const next = new Set(prev);
             next.delete(deletedId);
@@ -912,23 +962,51 @@ function FolderTreeItem({
 }) {
   const cleanPath = (node.path || '').replace(/^\/+|\/+$/g, '');
   const isActive = currentDir === cleanPath;
+  const hasChildren = !!(node.children && node.children.length > 0);
+  const isAncestor = currentDir.startsWith(cleanPath + '/');
+  const [expanded, setExpanded] = useState(isAncestor);
+
+  useEffect(() => {
+    if (isAncestor) setExpanded(true);
+  }, [isAncestor]);
+
   return (
     <div>
-      <button
-        onClick={() => onSelect(cleanPath)}
-        style={{ paddingLeft: `${10 + depth * 12}px` }}
-        className={`flex w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-[12.5px] font-medium transition-colors ${
+      <div
+        style={{ paddingLeft: `${6 + depth * 12}px` }}
+        className={`flex w-full items-center gap-1 rounded-lg py-1 pr-2 text-[12.5px] font-medium transition-colors ${
           isActive
             ? 'bg-zinc-950/[0.06] text-zinc-950 dark:bg-white/[0.09] dark:text-zinc-50'
             : 'text-zinc-600 hover:bg-zinc-950/[0.035] hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.04]'
         }`}
       >
-        <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        <span className="truncate">{node.name}</span>
-      </button>
-      {node.children && node.children.length > 0 && (
+        {hasChildren ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+            aria-label="Toggle folder"
+          >
+            {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          </button>
+        ) : (
+          <span className="h-5 w-5 shrink-0" />
+        )}
+        <button
+          type="button"
+          onClick={() => onSelect(cleanPath)}
+          className="flex flex-1 min-w-0 items-center gap-2 py-0.5 text-left"
+        >
+          <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <span className="truncate">{node.name}</span>
+        </button>
+      </div>
+      {hasChildren && expanded && (
         <div className="space-y-0.5">
-          {node.children.map((child) => (
+          {node.children!.map((child) => (
             <FolderTreeItem key={child.path} node={child} currentDir={currentDir} onSelect={onSelect} depth={depth + 1} />
           ))}
         </div>
