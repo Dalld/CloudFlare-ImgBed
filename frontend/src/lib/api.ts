@@ -98,30 +98,69 @@ export const api = {
   getDirectoryTree: () => requestJson<{ tree: DirectoryNode }>('/api/directoryTree'),
 
   fetchRemoteUrlAsFile: async (targetUrl: string): Promise<File> => {
-    const res = await fetch('/api/fetchRes', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+    const buildFileFromBlob = (blob: Blob): File => {
+      const contentType = (blob.type || "").split(";")[0].trim().toLowerCase();
+      if (contentType === "text/html" || contentType === "application/xhtml+xml") {
+        throw new Error("目标链接返回的是网页而非文件，可能开启了防盗链或需要验证");
+      }
+      const urlPath = new URL(targetUrl).pathname;
+      const rawName = decodeURIComponent(urlPath.split("/").pop() || "") || `remote_${Date.now()}`;
+      const extMap: Record<string, string> = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "image/avif": ".avif",
+        "image/svg+xml": ".svg",
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+      };
+      const fileName = /\.[a-z0-9]{2,5}$/i.test(rawName)
+        ? rawName
+        : `${rawName}${extMap[contentType] || ""}`;
+      return new File([blob], fileName, { type: contentType || "application/octet-stream" });
+    };
+
+    // 1. Try direct browser CORS fetch first (avoids proxy overhead when origin permits CORS)
+    try {
+      const directRes = await fetch(targetUrl, { mode: "cors", credentials: "omit" });
+      const ct = (directRes.headers.get("content-type") || "").toLowerCase();
+      if (directRes.ok && !ct.includes("text/html")) {
+        return buildFileFromBlob(await directRes.blob());
+      }
+    } catch {
+      // CORS blocked or network error, fall through to backend proxy
+    }
+
+    // 2. Fallback to backend /api/fetchRes proxy
+    const res = await fetch("/api/fetchRes", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: targetUrl }),
     });
     if (!res.ok) {
-      const msg = await res.text().catch(() => '');
-      throw new Error(msg || `远程拉取失败 (${res.status})`);
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      const rawText = await res.text().catch(() => "");
+      if (ct.includes("application/json")) {
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed?.error) throw new Error(String(parsed.error));
+        } catch (e) {
+          if (e instanceof Error && e.message) throw e;
+        }
+      }
+      if (res.status === 401) throw new Error("未授权，请先登录");
+      if (res.status === 403) throw new Error("目标站点拒绝拉取 (HTTP 403)，可能开启了防盗链或安全防护");
+      if (res.status === 404) throw new Error("远程资源不存在 (HTTP 404)");
+      const looksHtml = ct.includes("text/html") || /^\s*</.test(rawText);
+      throw new Error(looksHtml || !rawText ? `远程拉取失败 (HTTP ${res.status})` : rawText.slice(0, 140));
     }
-    const blob = await res.blob();
-    const urlPath = new URL(targetUrl).pathname;
-    const rawName = decodeURIComponent(urlPath.split('/').pop() || '') || `remote_${Date.now()}`;
-    const extMap: Record<string, string> = {
-      'image/png': '.png',
-      'image/jpeg': '.jpg',
-      'image/webp': '.webp',
-      'image/gif': '.gif',
-      'image/svg+xml': '.svg',
-    };
-    const fileName = /\.[a-z0-9]{2,5}$/i.test(rawName)
-      ? rawName
-      : `${rawName}${extMap[blob.type] || ''}`;
-    return new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("text/html")) {
+      throw new Error("目标链接返回的是网页而非图片，可能被源站拦截");
+    }
+    return buildFileFromBlob(await res.blob());
   },
 
   uploadFile: (

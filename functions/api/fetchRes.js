@@ -40,11 +40,14 @@ function createProxyHeaders(responseHeaders) {
 }
 
 function fetchTarget(url) {
-    const options = { redirect: 'manual' };
+    const headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    };
     if (IS_NODE_RUNTIME) {
-        options.headers = { 'Accept-Encoding': 'identity' };
+        headers['Accept-Encoding'] = 'identity';
     }
-    return fetch(url.toString(), options);
+    return fetch(url.toString(), { redirect: 'manual', headers });
 }
 
 /**
